@@ -1,0 +1,326 @@
+<!--
+  LangGraph 官方文档 · 中文翻译版
+  标题：选择 Graph API 还是 Functional API
+  原文：https://docs.langchain.com/oss/python/langgraph/choosing-apis
+  翻译时间：2026-02-25
+  说明：代码块保留英文原文，技术术语格式为「中文 (English)」
+-->
+
+# 选择图 API 还是函数式 API
+
+LangGraph 提供两种不同的 API 来构建智能体 (Agent) 工作流：**图 API (Graph API)** 和**函数式 API (Functional API)**。两种 API 共享相同的底层运行时，可以在同一应用中一起使用，但它们针对不同的使用场景和开发偏好而设计。
+
+本指南将帮助你根据具体需求理解何时使用每种 API。
+
+## 快速决策指南
+
+当你需要以下功能时，使用**图 API**：
+
+* **复杂工作流可视化** - 用于调试和文档生成
+* **显式状态管理** - 在多个节点间共享数据
+* **条件分支** - 具有多个决策点
+* **并行执行路径** - 需要稍后合并的并行执行
+* **团队协作** - 视觉表示有助于理解
+
+当你想要以下特性时，使用**函数式 API**：
+
+* **最小化代码变更** - 对现有过程代码的改动最少
+* **标准控制流** - if/else、循环、函数调用
+* **函数作用域状态** - 无需显式状态管理
+* **快速原型设计** - 减少样板代码
+* **线性工作流** - 简单的分支逻辑
+
+## 详细对比
+
+### 何时使用图 API
+
+[图 API](/oss/python/langgraph/graph-api) 采用声明式方法，通过定义节点、边和共享状态来创建视觉化的图结构。
+
+**1. 复杂决策树和分支逻辑**
+
+当你的工作流有多个依赖各种条件的决策点时，图 API 使这些分支变得显式且易于可视化。
+
+```python
+# 图 API：清晰的决策路径可视化
+from langgraph.graph import StateGraph
+from typing import TypedDict
+
+class AgentState(TypedDict):
+    messages: list
+    current_tool: str
+    retry_count: int
+
+def should_continue(state):
+    if state["retry_count"] > 3:
+        return "end"
+    elif state["current_tool"] == "search":
+        return "process_search"
+    else:
+        return "call_llm"
+
+workflow = StateGraph(AgentState)
+workflow.add_node("call_llm", call_llm_node)
+workflow.add_node("process_search", search_node)
+workflow.add_conditional_edges("call_llm", should_continue)
+```
+
+**2. 跨多个组件的状态管理**
+
+当你需要在工作流的不同部分之间共享和协调状态时，图 API 的显式状态管理很有益。
+
+```python
+# 多个节点可以访问和修改共享状态
+class WorkflowState(TypedDict):
+    user_input: str
+    search_results: list
+    generated_response: str
+    validation_status: str
+
+def search_node(state):
+    # 访问共享状态
+    results = search(state["user_input"])
+    return {"search_results": results}
+
+def validation_node(state):
+    # 访问前一个节点的结果
+    is_valid = validate(state["generated_response"])
+    return {"validation_status": "valid" if is_valid else "invalid"}
+```
+
+**3. 并行处理与同步**
+
+当你需要并行运行多个操作，然后合并其结果时，图 API 处理得很自然。
+
+```python
+# 多个数据源的并行处理
+workflow.add_node("fetch_news", fetch_news)
+workflow.add_node("fetch_weather", fetch_weather)
+workflow.add_node("fetch_stocks", fetch_stocks)
+workflow.add_node("combine_data", combine_all_data)
+
+# 所有获取操作并行运行
+workflow.add_edge(START, "fetch_news")
+workflow.add_edge(START, "fetch_weather")
+workflow.add_edge(START, "fetch_stocks")
+
+# 合并操作等待所有并行操作完成
+workflow.add_edge("fetch_news", "combine_data")
+workflow.add_edge("fetch_weather", "combine_data")
+workflow.add_edge("fetch_stocks", "combine_data")
+```
+
+**4. 团队开发和文档**
+
+图 API 的视觉特性使团队更容易理解、记录和维护复杂的工作流。
+
+```python
+# 关注点分离明确 - 每个团队成员可以在不同的节点上工作
+workflow.add_node("data_ingestion", data_team_function)
+workflow.add_node("ml_processing", ml_team_function)
+workflow.add_node("business_logic", product_team_function)
+workflow.add_node("output_formatting", frontend_team_function)
+```
+
+### 何时使用函数式 API
+
+[函数式 API](/oss/python/langgraph/functional-api) 采用命令式方法，将 LangGraph 特性集成到标准过程代码中。
+
+**1. 现有过程代码**
+
+当你有使用标准控制流的现有代码，并希望以最小重构添加 LangGraph 特性时。
+
+```python
+# 函数式 API：对现有代码的最小改动
+from langgraph.func import entrypoint, task
+
+@task
+def process_user_input(user_input: str) -> dict:
+    # 最小改动的现有函数
+    return {"processed": user_input.lower().strip()}
+
+@entrypoint(checkpointer=checkpointer)
+def workflow(user_input: str) -> str:
+    # 标准 Python 控制流
+    processed = process_user_input(user_input).result()
+
+    if "urgent" in processed["processed"]:
+        response = handle_urgent_request(processed).result()
+    else:
+        response = handle_normal_request(processed).result()
+
+    return response
+```
+
+**2. 线性工作流与简单逻辑**
+
+当你的工作流主要是顺序执行，具有直接的条件逻辑时。
+
+```python
+@entrypoint(checkpointer=checkpointer)
+def essay_workflow(topic: str) -> dict:
+    # 简单分支的线性流程
+    outline = create_outline(topic).result()
+
+    if len(outline["points"]) < 3:
+        outline = expand_outline(outline).result()
+
+    draft = write_draft(outline).result()
+
+    # 人工审查检查点 (Checkpoint)
+    feedback = interrupt({"draft": draft, "action": "Please review"})
+
+    if feedback == "approve":
+        final_essay = draft
+    else:
+        final_essay = revise_essay(draft, feedback).result()
+
+    return {"essay": final_essay}
+```
+
+**3. 快速原型设计**
+
+当你想快速测试想法而不需要定义状态模式和图结构的开销时。
+
+```python
+@entrypoint(checkpointer=checkpointer)
+def quick_prototype(data: dict) -> dict:
+    # 快速迭代 - 无需状态模式
+    step1_result = process_step1(data).result()
+    step2_result = process_step2(step1_result).result()
+
+    return {"final_result": step2_result}
+```
+
+**4. 函数作用域的状态管理**
+
+当你的状态自然地限于单个函数，不需要广泛共享时。
+
+```python
+@task
+def analyze_document(document: str) -> dict:
+    # 函数内的本地状态管理
+    sections = extract_sections(document)
+    summaries = [summarize(section) for section in sections]
+    key_points = extract_key_points(summaries)
+
+    return {
+        "sections": len(sections),
+        "summaries": summaries,
+        "key_points": key_points
+    }
+
+@entrypoint(checkpointer=checkpointer)
+def document_processor(document: str) -> dict:
+    analysis = analyze_document(document).result()
+    # 根据需要在函数间传递状态
+    return generate_report(analysis).result()
+```
+
+## 同时使用两种 API
+
+你可以在同一应用中同时使用两种 API。这在系统的不同部分有不同需求时很有用。
+
+```python
+from langgraph.graph import StateGraph
+from langgraph.func import entrypoint
+
+# 使用图 API 进行复杂的多智能体协调
+coordination_graph = StateGraph(CoordinationState)
+coordination_graph.add_node("orchestrator", orchestrator_node)
+coordination_graph.add_node("agent_a", agent_a_node)
+coordination_graph.add_node("agent_b", agent_b_node)
+
+# 使用函数式 API 进行简单的数据处理
+@entrypoint()
+def data_processor(raw_data: dict) -> dict:
+    cleaned = clean_data(raw_data).result()
+    transformed = transform_data(cleaned).result()
+    return transformed
+
+# 在图中使用函数式 API 的结果
+def orchestrator_node(state):
+    processed_data = data_processor.invoke(state["raw_data"])
+    return {"processed_data": processed_data}
+```
+
+## API 间的迁移
+
+### 从函数式 API 迁移到图 API
+
+当你的函数式工作流变得复杂时，可以迁移到图 API：
+
+```python
+# 前：函数式 API
+@entrypoint(checkpointer=checkpointer)
+def complex_workflow(input_data: dict) -> dict:
+    step1 = process_step1(input_data).result()
+
+    if step1["needs_analysis"]:
+        analysis = analyze_data(step1).result()
+        if analysis["confidence"] > 0.8:
+            result = high_confidence_path(analysis).result()
+        else:
+            result = low_confidence_path(analysis).result()
+    else:
+        result = simple_path(step1).result()
+
+    return result
+
+# 后：图 API
+class WorkflowState(TypedDict):
+    input_data: dict
+    step1_result: dict
+    analysis: dict
+    final_result: dict
+
+def should_analyze(state):
+    return "analyze" if state["step1_result"]["needs_analysis"] else "simple_path"
+
+def confidence_check(state):
+    return "high_confidence" if state["analysis"]["confidence"] > 0.8 else "low_confidence"
+
+workflow = StateGraph(WorkflowState)
+workflow.add_node("step1", process_step1_node)
+workflow.add_conditional_edges("step1", should_analyze)
+workflow.add_node("analyze", analyze_data_node)
+workflow.add_conditional_edges("analyze", confidence_check)
+# ... 添加剩余的节点和边
+```
+
+### 从图 API 迁移到函数式 API
+
+当你的图对于简单的线性处理过于复杂时：
+
+```python
+# 前：过度设计的图 API
+class SimpleState(TypedDict):
+    input: str
+    step1: str
+    step2: str
+    result: str
+
+# 后：简化的函数式 API
+@entrypoint(checkpointer=checkpointer)
+def simple_workflow(input_data: str) -> str:
+    step1 = process_step1(input_data).result()
+    step2 = process_step2(step1).result()
+    return finalize_result(step2).result()
+```
+
+## 总结
+
+当你需要对工作流结构的显式控制、复杂分支、并行处理或团队协作优势时，选择**图 API**。
+
+当你想以最小改动向现有代码添加 LangGraph 特性、具有简单线性工作流或需要快速原型设计能力时，选择**函数式 API**。
+
+两种 API 都提供相同的核心 LangGraph 特性（持久化 (Persistence)、流式输出 (Streaming)、人工介入 (Human-in-the-loop)、内存管理），但以不同的范式打包它们，以适应不同的开发风格和使用场景。
+
+***
+
+<Callout icon="edit">
+  [在 GitHub 上编辑此页面](https://github.com/langchain-ai/docs/edit/main/src/oss/langgraph/choosing-apis.mdx) 或 [提交问题](https://github.com/langchain-ai/docs/issues/new/choose)。
+</Callout>
+
+<Callout icon="terminal-2">
+  [通过 MCP 将这些文档](/use-these-docs)连接到 Claude、VSCode 等，获得实时答案。
+</Callout>
